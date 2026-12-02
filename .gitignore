@@ -1,0 +1,10 @@
+.env
+__pycache__/
+.venv/
+current_scene.py
+session.json
+trials/
+models/
+voice-state
+voice-state.tmp
+build/

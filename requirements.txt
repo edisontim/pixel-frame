@@ -1,0 +1,7 @@
+anthropic
+pillow==13.0.0
+numpy
+openai
+sherpa-onnx
+sounddevice
+segno
