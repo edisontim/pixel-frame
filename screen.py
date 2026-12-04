@@ -34,8 +34,9 @@ TIDBYT_SLOT_MS = 14_500
 BROWSER_PORT = 8064
 # The browser and the LED panel loop this much animation.
 LOOP_MS = 30_000
-# Half brightness: the USB-C adapter's current is unknown, and a full white panel draws 4 A.
-MATRIX_BRIGHTNESS = 50
+# Draws about what 50 did before the 200-repaint cap, which leaves the LEDs dark longer:
+# the USB-C adapter's current is unknown, and a full white panel at full power draws 4 A.
+MATRIX_BRIGHTNESS = 90
 # The top-right 3x3 LEDs while voice listening is busy: color, pulse period in seconds.
 VOICE_PIXELS = {"listening": ((74, 222, 128), 0.8), "thinking": ((251, 191, 36), 1.6)}
 REFRESH_SECONDS = 60
@@ -138,8 +139,16 @@ def play_on_matrix(voice_state_path):
 
     options = RGBMatrixOptions()
     options.rows, options.cols = HEIGHT, WIDTH
-    options.hardware_mapping = "adafruit-hat"
+    # "-pwm": a wire between pins 4 and 18 on the Bonnet lets the Pi's hardware time the LEDs,
+    # which stops the shimmer of software timing.
+    options.hardware_mapping = "adafruit-hat-pwm"
     options.gpio_slowdown = 2
+    # 8-bit colors (scenes are 8-bit anyway) repaint fast enough to always hold the cap below.
+    options.pwm_bits = 8
+    options.pwm_dither_bits = 1
+    # A steady 200 repaints a second. Uncapped it swings from 430 down to 250 while a scene
+    # renders, and each swing shows as a flicker.
+    options.limit_refresh_rate_hz = 200
     options.brightness = MATRIX_BRIGHTNESS
     # Stays root: scenes run as another user, which only root can start.
     options.drop_privileges = False

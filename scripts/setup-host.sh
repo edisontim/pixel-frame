@@ -101,6 +101,8 @@ if [ "$DISPLAY_MODE" = matrix ]; then
   # The USB mic is separate and keeps working.
   sed -i 's/^dtparam=audio=on/dtparam=audio=off/' /boot/firmware/config.txt
   echo "blacklist snd_bcm2835" > /etc/modprobe.d/blacklist-rgb-matrix.conf
+  # Core 3 only repaints the panel: other programs on it made the panel flicker.
+  grep -qw "isolcpus=3" /boot/firmware/cmdline.txt || sed -i '1 s/$/ isolcpus=3/' /boot/firmware/cmdline.txt
 fi
 
 sudo -u claude mkdir -p /home/claude/scenes /home/claude/favorites
@@ -202,8 +204,8 @@ systemctl enable -q $services
 systemctl restart $services
 rm -rf /tmp/pixel-frame-upload
 systemctl --no-pager --lines=3 status $services | grep -E 'Active:|pixel-frame' || true
-if [ "$DISPLAY_MODE" = matrix ] && lsmod | grep -q snd_bcm2835; then
-  echo "restart the Pi once: the LED panel waits until its built-in sound is off"
+if [ "$DISPLAY_MODE" = matrix ] && { lsmod | grep -q snd_bcm2835 || ! grep -qw "isolcpus=3" /proc/cmdline; }; then
+  echo "restart the Pi once: the LED panel needs its built-in sound off and core 3 to itself"
 fi
 
 # Wi-Fi fallback: with no known Wi-Fi around, the Pi opens its own "Patrick-setup"
