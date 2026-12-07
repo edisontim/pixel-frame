@@ -1,10 +1,11 @@
-"""Patrick's case, in the style of a Tidbyt Gen 2: a rounded graphite body with a black glass front.
+"""Patrick's case, in the style of a Tidbyt Gen 2: a rounded terracotta body with a black glass front.
 
 Three printed parts, held together by four M3 screws into heat-set inserts:
   front_frame.stl  the rim; holds the smoked acrylic, the pixel mask and the panel
   pixel_mask.stl   black plate with one square cell per LED, so each pixel shows as a crisp square
   back_cover.stl   the rounded back: Pi standoffs, USB-C hole, mic holes, two keyholes for the wall
-Plus 3 mm smoked acrylic, laser-cut to the recess outline, flush with the front.
+Plus 3 mm smoked acrylic, laser-cut to the recess outline, flush with the front. It is optional:
+without it the mask sits 3 mm deep. Ribs in the recess grip the mask and the acrylic, so nothing is glued.
 
 Run: uv run --python 3.13 --with manifold3d --with numpy --with pillow case/case.py
 It writes the STL files into case/build/, and build/preview/: a 3D view to turn around, served as a page.
@@ -23,16 +24,21 @@ from manifold3d import CrossSection, Manifold
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build")
 
-PANEL_WIDTH, PANEL_HEIGHT, PANEL_DEPTH = 192.0, 96.0, 14.0  # measure; the depth includes the frame on its back
+# Adafruit 64x32, 3 mm pitch: 192 x 96 measured; 15 deep with the frame on its back, from its spec.
+PANEL_WIDTH, PANEL_HEIGHT, PANEL_DEPTH = 192.0, 96.0, 15.0
 PIXEL_PITCH, MASK_WALL, MASK_THICKNESS = 3.0, 0.8, 2.5
 ACRYLIC_THICKNESS = 3.0
 FIT = 0.25  # gap on each side of a part that drops into a pocket
+# The grip ribs are 0.2 mm too tight on purpose: shave them if the mask won't go in. They fade out
+# over the top millimetre, so the mask and acrylic start in easily.
+GRIP_RIB_RADIUS, GRIP_RIB_SQUEEZE, GRIP_RIB_LEAD_IN = 0.8, 0.2, 1.0
 
-WIDTH, HEIGHT, DEPTH = 212.0, 116.0, 52.0
+WIDTH, HEIGHT, DEPTH = 212.0, 116.0, 53.0  # deep enough that the Pi's ribbon plug clears the panel by 1.2 mm
 CORNER_RADIUS = 14.0  # seen from the front
 FRONT_EDGE_RADIUS = 1.5
 BACK_EDGE_RADIUS = 12.0  # the rounded "pebble" back
-RIM = 3.0  # graphite seen around the black front
+RIM = 3.0  # case color seen around the black front
+CASE_COLOR = "#c4623f"  # terracotta, in the preview
 WALL = 2.4
 
 RECESS_DEPTH = ACRYLIC_THICKNESS + MASK_THICKNESS
@@ -43,7 +49,9 @@ PRESS_POST_POSITIONS = [(x, y) for x in (-88.0, 88.0) for y in (-40.0, 40.0)]  #
 PI_CENTER, PI_HOLE_SPACING, PI_STANDOFF = (-40.0, -15.0), (58.0, 23.0), 3.0
 USB_C_CENTER = (80.0, -35.0)
 KEYHOLE_POSITIONS = [(-60.0, 25.0), (60.0, 25.0)]
-MIC_HOLES = [(-80.0 + 4 * column, SPLIT - 6 - 4 * row) for column in range(4) for row in range(2)]  # (x, z), top edge
+# The mic sits behind holes in the top edge, clear of the screw post at x = -70.
+MIC_CENTER_X = -34.0
+MIC_HOLES = [(MIC_CENTER_X - 6 + 4 * column, SPLIT - 6 - 4 * row) for column in range(4) for row in range(2)]  # (x, z), top edge
 
 
 def main():
@@ -60,7 +68,7 @@ def build_parts():
     """(printed parts, stand-ins for the parts you buy), by name."""
     printed = {"front_frame": front_frame(), "pixel_mask": pixel_mask(), "back_cover": back_cover()}
     stand_ins = {"acrylic": acrylic(), "panel": box(PANEL_WIDTH, PANEL_HEIGHT, SPLIT, SPLIT + PANEL_DEPTH - 0.05),
-                 "pi": pi_and_bonnet(), "mic": box(14, 6, SPLIT - 12, SPLIT - 2, center=(-74.0, HEIGHT / 2 - WALL - 5))}
+                 "pi": pi_and_bonnet(), "mic": box(14, 6, SPLIT - 12, SPLIT - 2, center=(MIC_CENTER_X, HEIGHT / 2 - WALL - 5))}
     return printed, stand_ins
 
 
@@ -83,7 +91,20 @@ def front_frame():
     recess = rounded_rectangle(WIDTH - 2 * RIM, HEIGHT - 2 * RIM, CORNER_RADIUS - RIM).extrude(RECESS_DEPTH + 1).translate((0, 0, DEPTH - RECESS_DEPTH))
     panel_pocket = box(PANEL_WIDTH + 2 * FIT, PANEL_HEIGHT + 2 * FIT, SPLIT - 1, DEPTH - RECESS_DEPTH + 0.01)
     inserts = [cylinder(2.0, SPLIT - 0.01, SPLIT + 6, center=position) for position in SCREW_POSITIONS]  # M3 heat-set inserts
-    return (outside() ^ box(WIDTH + 10, HEIGHT + 10, SPLIT, DEPTH + 10)) - recess - panel_pocket - Manifold.compose(inserts)
+    return (outside() ^ box(WIDTH + 10, HEIGHT + 10, SPLIT, DEPTH + 10)) - recess - panel_pocket - Manifold.compose(inserts) + grip_ribs()
+
+
+def grip_ribs():
+    """Upright ribs on the recess walls, two on each side, that squeeze the mask and the acrylic in place."""
+    reach = FIT + GRIP_RIB_SQUEEZE  # how far each rib stands out from the wall
+    inset = GRIP_RIB_RADIUS - reach  # how far behind the wall the rib's axis is
+    half_width, half_height = WIDTH / 2 - RIM, HEIGHT / 2 - RIM
+    axes = [(x, side * (half_height + inset)) for x in (-60.0, 60.0) for side in (-1, 1)] \
+        + [(side * (half_width + inset), y) for y in (-25.0, 25.0) for side in (-1, 1)]
+    ribs = [cylinder(GRIP_RIB_RADIUS, DEPTH - RECESS_DEPTH, DEPTH - GRIP_RIB_LEAD_IN, center=axis)
+            + Manifold.cylinder(GRIP_RIB_LEAD_IN, GRIP_RIB_RADIUS, inset, 32).translate((*axis, DEPTH - GRIP_RIB_LEAD_IN))
+            for axis in axes]
+    return Manifold.compose(ribs) ^ outside()
 
 
 def pixel_mask():
@@ -183,7 +204,7 @@ def screen_image_data_url():
     sys.path.insert(0, os.path.dirname(HERE))
     from scene_runner import render_frames
     import io
-    _, frames = render_frames(os.path.join(os.path.dirname(HERE), "favorites", "dragon.py"), 1000, 30)
+    _, frames, _ = render_frames(os.path.join(os.path.dirname(HERE), "favorites", "dragon.py"), 1000, 30)
     image = io.BytesIO()
     frames[0].save(image, "PNG")
     return "data:image/png;base64," + base64.b64encode(image.getvalue()).decode()
@@ -194,9 +215,9 @@ def write_preview(printed, stand_ins):
     folder = os.path.join(BUILD, "preview")
     os.makedirs(folder, exist_ok=True)
     looks = {  # label, color, opacity, roughness, how far it moves when taken apart
-        "back_cover": ("Back cover", "#3d4148", 1, 0.75, -70), "pi": ("Pi + Bonnet", "#2f7d4a", 1, 0.6, -70),
+        "back_cover": ("Back cover", CASE_COLOR, 1, 0.75, -70), "pi": ("Pi + Bonnet", "#2f7d4a", 1, 0.6, -70),
         "mic": ("USB mic", "#202226", 1, 0.6, -70), "panel": ("LED panel", "#16171a", 1, 0.8, 0),
-        "front_frame": ("Front frame", "#3d4148", 1, 0.75, 40), "pixel_mask": ("Pixel mask", "#0d0d0f", 1, 0.9, 80),
+        "front_frame": ("Front frame", CASE_COLOR, 1, 0.75, 40), "pixel_mask": ("Pixel mask", "#0d0d0f", 1, 0.9, 80),
         "acrylic": ("Smoked acrylic", "#050506", 0.35, 0.05, 120),
     }
     parts = []
@@ -219,7 +240,7 @@ PREVIEW_PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 /* VOICE: a maker's bench, calm and exact
    IDEA: an exploded assembly drawing you can turn in your hands
    PICTURE: the case itself, filling the page, the dragon glowing through the smoked front
-   COLOUR and TYPE: warm bench grey, graphite, LED green accent; Silkscreen pixel title, Inter text
+   COLOUR and TYPE: warm bench grey, terracotta, LED green accent; Silkscreen pixel title, Inter text
    LAYOUT: modest title row, the model at full width, one wrapping row of controls under it */
 :root{color-scheme:light dark;--bg:light-dark(#e8e5e0,#141518);--ink:light-dark(#1b1c1f,#ecebe8);
   --muted:light-dark(#5d5f64,#a3a5aa);--chip:light-dark(#fff,#24262b);--accent:#22a559}

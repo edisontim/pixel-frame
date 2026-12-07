@@ -1,7 +1,8 @@
 """Keeps the current scene on the display.
 
-Watches the scene file; when it changes, or every minute for live scenes, it
-renders the scene and shows it. A scene that fails leaves the last good one up.
+Watches the scene file; when it changes, or as often as the scene says its picture
+changes (REFRESH_SECONDS), it renders the scene and shows it. A scene that fails
+leaves the last good one up.
 Displays: the LED panel on the Pi, the Tidbyt, or a test screen in the browser at
 http://localhost:8064.
 
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image
 
-from scene_runner import HEIGHT, WIDTH, render_frames
+from scene_runner import DEFAULT_REFRESH_SECONDS, HEIGHT, WIDTH, render_frames
 
 TIDBYT_PUSH_URL = "https://api.tidbyt.com/v0/devices/{}/push"
 # Pushing with an installation ID keeps the drawing in the Tidbyt's rotation.
@@ -34,12 +35,11 @@ TIDBYT_SLOT_MS = 14_500
 BROWSER_PORT = 8064
 # The browser and the LED panel loop this much animation.
 LOOP_MS = 30_000
-# Draws about what 50 did before the 200-repaint cap, which leaves the LEDs dark longer:
-# the USB-C adapter's current is unknown, and a full white panel at full power draws 4 A.
-MATRIX_BRIGHTNESS = 90
+# Full brightness still draws less than 50 did before the repaint cap, which leaves the LEDs
+# dark longer: the USB-C adapter's current is unknown, and a full white panel draws 4 A.
+MATRIX_BRIGHTNESS = 100
 # The top-right 3x3 LEDs while voice listening is busy: color, pulse period in seconds.
 VOICE_PIXELS = {"listening": ((74, 222, 128), 0.8), "thinking": ((251, 191, 36), 1.6)}
-REFRESH_SECONDS = 60
 RENDER_TIMEOUT_SECONDS = 60
 
 
@@ -61,13 +61,16 @@ def main():
         duration_ms, show = LOOP_MS, serve_in_browser(BROWSER_PORT, arguments.voice_state)
         logging.info("test screen at http://localhost:%d", BROWSER_PORT)
 
-    last_modified, last_render, last_fingerprint = None, 0.0, None
+    last_modified, last_render, last_fingerprint, refresh_seconds = None, 0.0, None, DEFAULT_REFRESH_SECONDS
     while True:
         modified = os.path.getmtime(arguments.scene) if os.path.exists(arguments.scene) else None
-        if modified is not None and (modified != last_modified or time.monotonic() - last_render > REFRESH_SECONDS):
+        # refresh_seconds 0: the picture never changes, so only a new scene file is rendered.
+        if modified is not None and (modified != last_modified or (refresh_seconds and time.monotonic() - last_render > refresh_seconds)):
             last_modified, last_render = modified, time.monotonic()
+            # A failed render is tried again after the default wait.
+            refresh_seconds = DEFAULT_REFRESH_SECONDS
             try:
-                frame_ms, frames = render_frames(arguments.scene, duration_ms, RENDER_TIMEOUT_SECONDS, arguments.scene_user)
+                frame_ms, frames, refresh_seconds = render_frames(arguments.scene, duration_ms, RENDER_TIMEOUT_SECONDS, arguments.scene_user)
                 # Unchanged frames are not shown again; live scenes update when their data changes.
                 fingerprint = hashlib.sha256(str(frame_ms).encode() + b"".join(frame.tobytes() for frame in frames)).digest()
                 if fingerprint != last_fingerprint:
@@ -142,13 +145,14 @@ def play_on_matrix(voice_state_path):
     # "-pwm": a wire between pins 4 and 18 on the Bonnet lets the Pi's hardware time the LEDs,
     # which stops the shimmer of software timing.
     options.hardware_mapping = "adafruit-hat-pwm"
-    options.gpio_slowdown = 2
-    # 8-bit colors (scenes are 8-bit anyway) repaint fast enough to always hold the cap below.
-    options.pwm_bits = 8
+    # The wake word model fills the memory bus and slowed some repaints to 146 a second. Fewer
+    # GPIO writes (slowdown 1) and 7-bit colors keep even those above the cap below.
+    options.gpio_slowdown = 1
+    options.pwm_bits = 7
     options.pwm_dither_bits = 1
-    # A steady 200 repaints a second. Uncapped it swings from 430 down to 250 while a scene
-    # renders, and each swing shows as a flicker.
-    options.limit_refresh_rate_hz = 200
+    # A steady 160 repaints a second: a repaint that comes in late shows as a flicker. At 200,
+    # the wake word model and scene renders made 8% of seconds have a late one.
+    options.limit_refresh_rate_hz = 160
     options.brightness = MATRIX_BRIGHTNESS
     # Stays root: scenes run as another user, which only root can start.
     options.drop_privileges = False
@@ -181,7 +185,7 @@ def play_on_matrix(voice_state_path):
 
 
 def with_voice_pixels(frame, voice_state, now):
-    """The frame with the top-right 3x3 LEDs pulsing green (listening) or amber (Claude working)."""
+    """The frame with the top-right 3x3 LEDs pulsing green (listening) or amber (working on the request)."""
     if voice_state not in VOICE_PIXELS:
         return frame
     color, period = VOICE_PIXELS[voice_state]
@@ -202,7 +206,7 @@ def read_voice_state(path):
 
 # A 64x32 LED panel look: big square pixels with round LED dots, and a frame around it.
 # The voice indicator is the matrix's own top-right 3x3 LEDs: green pulsing while
-# listening, amber while Claude works, like the LED panel's.
+# listening, amber while working on the request, like the LED panel's.
 BROWSER_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Pixel frame</title>
 <style>

@@ -1,9 +1,10 @@
-"""Screen commands the front desk runs without Claude: list favorites, show one, shuffle, save.
+"""Screen commands the front desk runs without Claude: list favorites, show one, shuffle, save,
+write words on screen.
 
 Runs as the user `claude`: the voice service calls it through sudo, with only this script allowed.
 Prints one JSON line.
 
-Usage: quick_actions.py list | show NAME | shuffle | save [NAME]
+Usage: quick_actions.py list | show NAME | shuffle | save [NAME] | text WORDS
 """
 import filecmp
 import glob
@@ -33,6 +34,8 @@ def main():
         result = {"shuffle": True}
     elif action == "save":
         result = save_scene_on_screen(slug(arguments[0]) if arguments else None)
+    elif action == "text":
+        result = show_text(" ".join(arguments).strip())
     else:
         result = {"error": f"unknown action {action}"}
     print(json.dumps(result))
@@ -78,6 +81,22 @@ def save_scene_on_screen(name):
         unique, number = f"{name}-{number}", number + 1
     shutil.copyfile(f"{HOME}/current_scene.py", favorite_path(unique))
     return {"saved": unique}
+
+
+def show_text(text):
+    """Writes a scene showing the words into scenes/, so "save this" can name it, and shows it."""
+    if not text:
+        return {"error": "no words to show"}
+    path = f"{HOME}/scenes/text-{slug(text)}.py"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as scene:
+        # repr() turns the words into a Python string, whatever they contain.
+        scene.write('import sys; sys.path.insert(0, "/opt/pixel-frame")\n'
+                    "from sliding_text import show_text\n"
+                    "REFRESH_SECONDS = 0\n"
+                    f"FRAME_MS, render_frame = show_text({text!r})\n")
+    put_on_screen(path)
+    return {"shown_text": text}
 
 
 def put_on_screen(path):

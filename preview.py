@@ -17,7 +17,7 @@ def main():
     scene_path = sys.argv[1]
     output_path = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser("~/preview.png")
     try:
-        frame_ms, frames = render_frames(scene_path, 5000, 30)
+        frame_ms, frames, _ = render_frames(scene_path, 5000, 30)
     except RuntimeError as error:
         sys.exit(f"the scene failed:\n{error}")
 

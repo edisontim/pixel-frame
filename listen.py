@@ -109,6 +109,8 @@ def handle_request(audio, recent, state_file, session_file, anthropic_client, op
         if samples is None:
             print("nothing said after the wake word", flush=True)
             return
+        # Amber as soon as it stops listening: transcription takes a few seconds.
+        set_state(state_file, "thinking")
         said = transcribe(openai_client, samples).strip()
         text = WAKE_PHRASE.sub("", said).strip()
         print(f"you said: \"{said}\"", flush=True)
@@ -117,10 +119,9 @@ def handle_request(audio, recent, state_file, session_file, anthropic_client, op
         # Only "Hey Patrick" again: still waiting for the request. Empty or a mumble ends it.
         if not re.search(r"patrick", said, re.IGNORECASE):
             return
+        set_state(state_file, "listening")
     else:
         return
-    # Amber only once Claude is working on it.
-    set_state(state_file, "thinking")
     front_desk.handle_request(anthropic_client, text, session_file, os.path.join(os.path.dirname(session_file), "quick-actions.log"))
 
 

@@ -131,7 +131,7 @@ def write_assets():
     from sliding_text import slide
     screens = {}
     for key, path in SCENES.items():
-        frame_ms, frames = render_frames(os.path.join(REPOSITORY, path), 8000, 60)
+        frame_ms, frames, _ = render_frames(os.path.join(REPOSITORY, path), 8000, 60)
         screens[key] = save_strip(key, frame_ms, frames, Image)
     frame_ms, render_frame = slide(ANSWER)
     screens["answer"] = save_strip("answer", frame_ms, [render_frame(tick) for tick in range(8000 // frame_ms)], Image)

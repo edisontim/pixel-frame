@@ -1,7 +1,7 @@
 """The front desk: Haiku runs quick screen commands itself and hands everything else to Claude.
 
-"Show the dragon", "shuffle" or "save this" cost about a hundredth of a Claude request and
-take about a second. Drawings, questions and anything unclear go to Claude (ask.send_request).
+"Show the dragon", "shuffle", "save this" or "write dinner's ready" cost about a hundredth of a
+Claude request and take about a second. Drawings, questions and anything unclear go to Claude (ask.send_request).
 Claude hears about the quick commands done without it, at the start of its next request.
 """
 import json
@@ -26,7 +26,8 @@ def handle_request(anthropic_client, text, session_path, quick_actions_log_path)
         tool, tool_input = choose_tool(anthropic_client, text, screen)
         if tool != "hand_to_claude":
             arguments = {"show_favorite": ["show", tool_input.get("name", "")], "start_shuffle": ["shuffle"],
-                         "save_scene_on_screen": ["save"] + ([tool_input["name"]] if tool_input.get("name") else [])}[tool]
+                         "save_scene_on_screen": ["save"] + ([tool_input["name"]] if tool_input.get("name") else []),
+                         "show_text": ["text", tool_input.get("text", "")]}[tool]
             result = run_quick_action(*arguments)
             if "error" not in result:
                 print(f"front desk: {tool} {json.dumps(result)}", flush=True)
@@ -52,6 +53,11 @@ def choose_tool(anthropic_client, text, screen):
             {"name": "start_shuffle", "description": "Play random saved scenes, switching every 30 minutes.",
              "input_schema": {"type": "object", "properties": {}}},
         ]
+    tools.append({"name": "show_text", "description": "Write the words the person dictates on screen, e.g. "
+                  "\"write dinner's ready\" or \"écris bonne nuit\". Not for questions or anything to look up.",
+                  "input_schema": {"type": "object", "properties": {"text": {
+                      "type": "string", "description": "The words to show, written like a sentence with a capital, "
+                                                       "without the command itself (\"Dinner's ready\")."}}, "required": ["text"]}})
     tools.append({"name": "save_scene_on_screen", "description": "Save what is on screen as a favorite.",
                   "input_schema": {"type": "object", "properties": {"name": {
                       "type": "string", "description": "Only when the request gives a name; otherwise leave it out."}}}})

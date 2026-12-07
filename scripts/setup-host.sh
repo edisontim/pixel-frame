@@ -86,6 +86,11 @@ printf '[Manager]\nRuntimeWatchdogSec=15s\n' > /etc/systemd/system.conf.d/pixel-
 systemctl daemon-reexec
 [ -e /dev/watchdog ] || echo "warning: no /dev/watchdog, so a frozen Pi will not restart itself"
 
+# Wi-Fi power saving slows every network round trip: transcribing a request took 4 to 7 s.
+mkdir -p /etc/NetworkManager/conf.d
+printf '[connection]\nwifi.powersave = 2\n' > /etc/NetworkManager/conf.d/pixel-frame-wifi-powersave.conf
+iw dev wlan0 set power_save off 2>/dev/null || true
+
 # Code is root-owned: Claude can read it but not change it.
 mkdir -p /opt/pixel-frame
 cp -r /tmp/pixel-frame-upload/. /opt/pixel-frame/

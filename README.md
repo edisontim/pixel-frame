@@ -9,7 +9,7 @@ Ask "draw me a dinosaur" and Claude draws it on a 64×32 LED screen. It can also
 - **`screen.py`** runs as root, so Claude can't stop it. It shows `current_scene.py` and leaves the last good scene up when one fails. It plays scenes on the LED panel with `--display matrix`, shows a test screen at http://pixel-frame.local:8064 with `--display browser`, or pushes to the Tidbyt as an app called `pixelframe` with `--display tidbyt`.
 - **`scene_runner.py`** runs each scene in its own process with no secrets.
 - **`connections.py`** connects outside services (Strava, a calendar...) for Claude without Claude seeing a key: Claude describes the service, the panel shows a QR code (`connect_screen.py`), the phone page takes the app's keys and the sign-in, and Claude reads data through http://127.0.0.1:8066/<name>/..., which adds the token.
-- **`front_desk.py`**: Haiku runs quick spoken commands itself ("show the dragon", "shuffle", "save this") through `quick_actions.py`, for about a hundredth of the cost, and hands everything else to Claude.
+- **`front_desk.py`**: Haiku runs quick spoken commands itself ("show the dragon", "shuffle", "save this", "write dinner's ready") through `quick_actions.py`, for about a hundredth of the cost, and hands everything else to Claude.
 - **Favorites**: "save this" copies the scene into `~/favorites/`, "show X again" puts it back, "shuffle" runs `shuffle.py`, which plays a random favorite every 30 minutes without Claude. `favorites/` here seeds the Pi.
 - **`scripts/compare_models.py`**: draws subjects with several models and efforts into one grid with costs.
 - **`fonts/`**: bitmap fonts for crisp text, from rpi-rgb-led-matrix. tom-thumb is MIT licensed, the others are public domain.
@@ -34,7 +34,10 @@ Once, on the Mac:
    `pixel-frame.local tidbyt` for the Tidbyt. It also installs the Patrick-setup Wi-Fi
    fallback, turns the mic's recording volume to the maximum and, for the panel, turns off
    the Pi's built-in sound: restart the Pi once afterwards.
-4. **Plug in** the USB mic on the port marked USB, through the micro-USB adapter.
+4. **Solder** an insulated wire between the GPIO4 and GPIO18 holes on the Bonnet (LED panel
+   only). It lets the Pi's hardware time the LEDs, which stops the flicker. `screen.py` counts
+   on it: without the wire the panel doesn't show properly.
+5. **Plug in** the USB mic on the port marked USB, through the micro-USB adapter.
 
 Later updates are step 3 again. On a new Wi-Fi: join "Patrick-setup" from a phone, open
 http://10.41.0.1 if no page opens, and pick the network.
