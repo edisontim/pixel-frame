@@ -38,7 +38,9 @@ def main():
 
 
 def send_request(client, request, session_path, start_new=False):
-    """Sends one request to the frame's session and prints what Claude does until it is done."""
+    """Sends one request to the frame's session and prints what Claude does until it is done.
+
+    Returns {"session_id", "reply": Claude's last message, "session_cost_cents": the session's cost so far}."""
     ids = json.load(open(os.path.join(PROJECT_DIRECTORY, "agent.json")))
     if client.beta.environments.work.stats(ids["environment_id"]).workers_polling == 0:
         print("warning: the Pi's worker is not running, so this will wait until it is")
@@ -47,14 +49,16 @@ def send_request(client, request, session_path, start_new=False):
         request = f"Summary of your earlier conversations here:\n{summary}{NEW_REQUEST_MARKER}{request}"
 
     # Open the stream before sending, so no event is missed.
-    cost_cents = 0
+    cost_cents, reply = 0, ""
     with client.beta.sessions.events.stream(session_id=session_id) as stream:
         client.beta.sessions.events.send(session_id=session_id, events=[
             {"type": "user.message", "content": [{"type": "text", "text": request}]},
         ])
         for event in stream:
             if event.type == "agent.message":
-                print("".join(block.text for block in event.content if block.type == "text"), flush=True)
+                text = "".join(block.text for block in event.content if block.type == "text")
+                print(text, flush=True)
+                reply = text.strip() or reply
             elif event.type == "agent.tool_use":
                 print(f"  · {event.name}: {describe_tool_input(event.input)}", flush=True)
             elif event.type == "session.thread_created" and getattr(event, "agent_name", None) == "anthropic.advisor":
@@ -69,10 +73,11 @@ def send_request(client, request, session_path, start_new=False):
                     continue
                 print(f"(this conversation has cost ${cost_cents / 100:.2f} so far)", flush=True)
                 record_request_time(session_path)
-                return
+                break
             elif event.type == "session.status_terminated":
                 print("the session ended; the next request starts a new one", flush=True)
-                return
+                break
+    return {"session_id": session_id, "reply": reply, "session_cost_cents": cost_cents}
 
 
 def resolve_or_create_session(client, ids, session_path, start_new):

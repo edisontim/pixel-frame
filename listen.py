@@ -4,7 +4,7 @@ Runs on the Pi as the user `listener`, or on the Mac to test with its microphone
 Needs OPENAI_API_KEY (speech to text) and ANTHROPIC_API_KEY (sending the request),
 from the environment or .env.
 
-Usage: python listen.py [--state-file voice-state] [--session-file session.json] [--threshold 0.25]
+Usage: python listen.py [--state-file voice-state] [--session-file session.json] [--history-file history.jsonl] [--threshold 0.25]
 The state file holds idle, listening or thinking; the screen shows a dot from it.
 """
 import argparse
@@ -44,6 +44,14 @@ MAX_RECORDING_SECONDS = 30
 # (+24 dB, 2x more than the recordings), so 2x here adds up to that 4x. Only the
 # wake word model's input is boosted, not the recording.
 WAKE_WORD_GAIN = 2
+# The wake word model is busy for over 200 ms at a time on the Pi. The microphone keeps this much
+# sound waiting meanwhile: with the default (21 ms) a fifth of the sound was lost.
+MICROPHONE_BUFFER_SECONDS = 0.5
+# Short, loud talking that did not wake it is kept as sound, to tune the wake word on real
+# misses: the newest 20, in memory next to the state file, readable by this service only.
+MISSED_TRIES_KEPT = 20
+MISSED_TRY_BLOCKS = (3, 20)  # 0.3 to 2 s: a try, not a click or a conversation
+MISSED_TRY_LOUDNESS = 5  # times the room
 TRANSCRIBE_MODEL = os.environ.get("OPENAI_TRANSCRIBE_MODEL", "gpt-transcribe")
 WAKE_PHRASE = re.compile(r"^(\W*((hey|hi|he|hé|hay|a)\W+)?patrick\W*)+", re.IGNORECASE)  # also when said twice
 
@@ -52,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-file", default=os.path.join(PROJECT_DIRECTORY, "voice-state"))
     parser.add_argument("--session-file", default=os.path.join(PROJECT_DIRECTORY, "session.json"))
+    parser.add_argument("--history-file", default=os.path.join(PROJECT_DIRECTORY, "history.jsonl"), help="what was said and done, for the dashboard")
     parser.add_argument("--threshold", type=float, default=0.25)
     arguments = parser.parse_args()
     load_env_file(os.path.join(PROJECT_DIRECTORY, ".env"))
@@ -61,6 +70,7 @@ def main():
     recent = collections.deque(maxlen=ROOM_BLOCKS)
     audio = queue.Queue()
     set_state(arguments.state_file, "idle")
+    missed_tries_folder = os.path.join(os.path.dirname(os.path.abspath(arguments.state_file)), "missed-tries")
 
     # Cheap USB mics often only record at 44.1 or 48 kHz: record at the mic's own rate and convert.
     microphone = sounddevice.query_devices(kind="input")
@@ -69,7 +79,7 @@ def main():
     def on_audio(samples, frame_count, timing, status):
         audio.put(to_model_rate(samples[:, 0], microphone_rate))
 
-    with sounddevice.InputStream(samplerate=microphone_rate, channels=1, dtype="float32", blocksize=microphone_rate // 10, callback=on_audio):
+    with sounddevice.InputStream(samplerate=microphone_rate, channels=1, dtype="float32", blocksize=microphone_rate // 10, latency=MICROPHONE_BUFFER_SECONDS, callback=on_audio):
         print(f"listening for \"Hey Patrick\" on {microphone['name']} ({microphone_rate} Hz)", flush=True)
         # Talking that never woke it up is logged, to tune the wake word from real use.
         talk_blocks, talk_loudest, quiet_blocks = 0, 0.0, 0
@@ -83,13 +93,16 @@ def main():
                 elif talk_blocks:
                     quiet_blocks += 1
                     if quiet_blocks >= 10:
-                        print(f"{time.strftime('%H:%M:%S')} heard talking ({talk_blocks / 10:.1f}s, loudest {talk_loudest:.3f}) but no \"Hey Patrick\"", flush=True)
+                        room = float(np.percentile([loudness(earlier) for earlier in recent], 10))
+                        is_try = MISSED_TRY_BLOCKS[0] <= talk_blocks <= MISSED_TRY_BLOCKS[1] and talk_loudest >= room * MISSED_TRY_LOUDNESS
+                        kept = keep_missed_try(missed_tries_folder, list(recent)) if is_try else ""
+                        print(f"{time.strftime('%H:%M:%S')} heard talking ({talk_blocks / 10:.1f}s, loudest {talk_loudest:.3f}) but no \"Hey Patrick\"{kept}", flush=True)
                         talk_blocks, talk_loudest, quiet_blocks = 0, 0.0, 0
                 continue
             talk_blocks, talk_loudest, quiet_blocks = 0, 0.0, 0
             print(f"{time.strftime('%H:%M:%S')} heard \"Hey Patrick\"", flush=True)
             try:
-                handle_request(audio, list(recent), arguments.state_file, arguments.session_file, anthropic_client, openai_client)
+                handle_request(audio, list(recent), arguments.state_file, arguments.session_file, arguments.history_file, anthropic_client, openai_client)
             except Exception as error:
                 print(f"request failed: {error}", flush=True)
             finally:
@@ -101,7 +114,7 @@ def main():
             stream = spotter.create_stream()
 
 
-def handle_request(audio, recent, state_file, session_file, anthropic_client, openai_client):
+def handle_request(audio, recent, state_file, session_file, history_file, anthropic_client, openai_client):
     set_state(state_file, "listening")
     for attempt in range(WAKE_WORD_REPEATS):
         # The first recording keeps the seconds before the wake word, for a request said in one breath.
@@ -122,7 +135,7 @@ def handle_request(audio, recent, state_file, session_file, anthropic_client, op
         set_state(state_file, "listening")
     else:
         return
-    front_desk.handle_request(anthropic_client, text, session_file, os.path.join(os.path.dirname(session_file), "quick-actions.log"))
+    front_desk.handle_request(anthropic_client, text, session_file, history_file)
 
 
 def record_request(audio, recent, with_pre_roll):
@@ -167,15 +180,33 @@ def loudness(block):
     return float(np.sqrt(np.mean(block ** 2)))
 
 
-def transcribe(openai_client, samples):
+def to_wav(samples):
     recording = io.BytesIO()
     with wave.open(recording, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(SAMPLE_RATE)
         wav.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
-    result = openai_client.audio.transcriptions.create(model=TRANSCRIBE_MODEL, file=("request.wav", recording.getvalue(), "audio/wav"))
+    return recording.getvalue()
+
+
+def transcribe(openai_client, samples):
+    result = openai_client.audio.transcriptions.create(model=TRANSCRIBE_MODEL, file=("request.wav", to_wav(samples), "audio/wav"))
     return result.text
+
+
+def keep_missed_try(folder, blocks):
+    """Saves the last seconds as sound, drops the oldest past MISSED_TRIES_KEPT; returns a note for the log."""
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        name = time.strftime("%Y%m%d-%H%M%S.wav")
+        with open(os.open(os.path.join(folder, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file:
+            file.write(to_wav(np.concatenate(blocks)))
+        for oldest in sorted(os.listdir(folder))[:-MISSED_TRIES_KEPT]:
+            os.remove(os.path.join(folder, oldest))
+        return f", kept as {name}"
+    except OSError as error:
+        return f", not kept ({error})"
 
 
 def set_state(path, state):

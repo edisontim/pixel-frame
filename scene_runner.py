@@ -5,8 +5,9 @@ optional `FRAME_MS` (default 80) and an optional `REFRESH_SECONDS`: how often th
 screen runs it again because its picture changes (default 60, 0 = never). It runs
 in its own process, so a scene that crashes or hangs never takes the screen down with it.
 
-Usage: python3 scene_runner.py <scene.py> --duration-ms N
+Usage: python3 scene_runner.py <scene.py> --duration-ms N [--wait]
 Output: one JSON header line {"frame_ms": 80, "refresh_seconds": 60}, then 6144 bytes per frame.
+--wait loads Pillow first, then runs the scene when a line arrives on stdin.
 """
 import argparse
 import importlib.util
@@ -14,6 +15,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 
 from PIL import Image
 
@@ -25,30 +28,87 @@ DEFAULT_REFRESH_SECONDS = 60
 MIN_REFRESH_SECONDS = 30
 
 
+def start_runner(scene_path, duration_ms, user=None, wait=False):
+    """Starts the subprocess that runs the scene; stream_frames reads its frames.
+
+    With wait it loads Python and Pillow, most of a second on the Pi, then holds until stream_frames."""
+    command = [sys.executable, os.path.abspath(__file__), os.path.abspath(scene_path), "--duration-ms", str(duration_ms)] + ["--wait"] * wait
+    # A clean environment: scene code never sees this process's secrets.
+    # No compiled copy of the scene is kept: Python trusts one by its file's size and second of writing, so a
+    # second scene of the same size, written within that second, would run the first one again.
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.Popen(command, stdin=subprocess.PIPE if wait else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=environment, user=user, cwd=os.path.dirname(os.path.abspath(scene_path)))
+
+
+def stream_frames(runner, timeout_seconds):
+    """Returns (frame_ms, refresh_seconds, frames) of the runner's scene; frames gives each frame as soon as it is rendered.
+
+    Raises RuntimeError with the scene's own error output when the scene fails: here, or while frames is read.
+    Killing the runner ends frames the same way."""
+    deadline = time.monotonic() + timeout_seconds
+    stopwatch = threading.Timer(timeout_seconds, runner.kill)
+    stopwatch.daemon = True
+    stopwatch.start()
+    # Read on the side: a scene that prints a lot would otherwise fill the pipe and stop.
+    error_output = []
+    error_reader = threading.Thread(target=lambda: error_output.append(runner.stderr.read()), daemon=True)
+    error_reader.start()
+
+    def finish():
+        """Waits for the runner to end; raises unless its scene rendered to the end."""
+        exit_code = runner.wait()
+        stopwatch.cancel()
+        error_reader.join(1)
+        runner.stdout.close()
+        if not error_reader.is_alive():
+            runner.stderr.close()
+        if exit_code and time.monotonic() >= deadline:
+            raise RuntimeError(f"the scene took longer than {timeout_seconds}s to render")
+        if exit_code:
+            raise RuntimeError(b"".join(error_output).decode(errors="replace")[-3000:] or f"exit code {exit_code}")
+
+    if runner.stdin:
+        try:
+            runner.stdin.write(b"\n")
+            runner.stdin.close()
+        except OSError:
+            pass  # it has already ended: finish() says why
+    header = runner.stdout.readline()
+    if not header:
+        finish()
+        raise RuntimeError("the scene runner ended without rendering")
+    header = json.loads(header)
+
+    def frames():
+        while len(frame := runner.stdout.read(FRAME_BYTES)) == FRAME_BYTES:
+            yield Image.frombytes("RGB", (WIDTH, HEIGHT), frame)
+        finish()
+
+    return header["frame_ms"], header["refresh_seconds"], frames()
+
+
 def render_frames(scene_path, duration_ms, timeout_seconds, user=None):
     """Runs the scene in a subprocess for duration_ms of animation and returns (frame_ms, frames, refresh_seconds).
 
     Raises RuntimeError with the scene's own error output when it fails."""
-    command = [sys.executable, os.path.abspath(__file__), os.path.abspath(scene_path), "--duration-ms", str(duration_ms)]
-    # A clean environment: scene code never sees this process's secrets.
-    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1"}
-    try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout_seconds, env=environment, user=user, cwd=os.path.dirname(os.path.abspath(scene_path)))
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"the scene took longer than {timeout_seconds}s to render {duration_ms}ms of frames")
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.decode(errors="replace")[-3000:] or f"exit code {result.returncode}")
-    header, _, body = result.stdout.partition(b"\n")
-    header = json.loads(header)
-    frames = [Image.frombytes("RGB", (WIDTH, HEIGHT), body[i:i + FRAME_BYTES]) for i in range(0, len(body) - FRAME_BYTES + 1, FRAME_BYTES)]
-    return header["frame_ms"], frames, header["refresh_seconds"]
+    frame_ms, refresh_seconds, frames = stream_frames(start_runner(scene_path, duration_ms, user), timeout_seconds)
+    return frame_ms, list(frames), refresh_seconds
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("scene")
     parser.add_argument("--duration-ms", type=int, required=True, help="how much animation to render")
+    parser.add_argument("--wait", action="store_true", help="load Pillow, then run the scene when a line arrives on stdin")
     arguments = parser.parse_args()
+
+    if arguments.wait:
+        # Loaded ahead, with the file formats fonts and pictures need: the scene then starts at once.
+        from PIL import ImageDraw, ImageFont  # noqa: F401
+        Image.preinit()
+        if not sys.stdin.readline():
+            sys.exit()  # the screen went away
 
     # Frames go to the real stdout; anything the scene prints goes to stderr.
     frames_out = os.fdopen(os.dup(1), "wb")

@@ -25,17 +25,22 @@ def qr_scene(name):
         draw.text((2, 8), label, font=font, fill=(255, 255, 255))
         draw.text((2, 18), "CONNECTED", font=font, fill=(74, 222, 128))
         return 1000, lambda tick: image
-    # Dark modules on a lit square, like on paper, with as wide a light border as fits.
-    modules = code["modules"]
-    border = (32 - len(modules)) // 2
-    size = len(modules) + 2 * border
-    top = (32 - size) // 2
-    draw.rectangle((0, top, size - 1, top + size - 1), fill=(200, 200, 200))
-    for row, line in enumerate(modules):
-        for column, dark in enumerate(line):
-            if dark:
-                image.putpixel((border + column, top + border + row), (0, 0, 0))
+    size = draw_qr_code(image, code["modules"])
     draw.text((size + 2, 6), label[:(64 - size - 2) // 4], font=font, fill=(255, 255, 255))
     draw.text((size + 2, 16), "SCAN TO", font=font, fill=(150, 150, 150))
     draw.text((size + 2, 23), "CONNECT", font=font, fill=(150, 150, 150))
     return 1000, lambda tick: image
+
+
+def draw_qr_code(image, modules):
+    """Draws a QR code at the left of the image, from its rows of dark and light modules; returns the width it takes.
+
+    Dark modules on a lit square, like on paper, with as wide a light border as fits. screen.py draws its own code with it."""
+    border = (image.height - len(modules)) // 2
+    size = len(modules) + 2 * border
+    ImageDraw.Draw(image).rectangle((0, 0, size - 1, size - 1), fill=(200, 200, 200))
+    for row, line in enumerate(modules):
+        for column, dark in enumerate(line):
+            if dark:
+                image.putpixel((border + column, border + row), (0, 0, 0))
+    return size

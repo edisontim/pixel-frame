@@ -8,3 +8,5 @@ models/
 voice-state
 voice-state.tmp
 build/
+history.jsonl
+missed-tries/

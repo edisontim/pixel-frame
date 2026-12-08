@@ -6,10 +6,11 @@ Ask "draw me a dinosaur" and Claude draws it on a 64×32 LED screen. It can also
 
 - **Claude** runs as a Managed Agent (`setup_agent.py`, `system_prompt.md`). Anthropic runs its loop; its tools run on the Pi through `worker.py`, as the user `claude` with no sudo. It also has web search and page fetching.
 - **Scenes**: Claude writes a Python file with `render_frame(tick) -> PIL.Image` (64×32) and an optional `FRAME_MS`, checks it with `preview-scene`, then copies it to `~/current_scene.py`. Example: `examples/dino.py`.
-- **`screen.py`** runs as root, so Claude can't stop it. It shows `current_scene.py` and leaves the last good scene up when one fails. It plays scenes on the LED panel with `--display matrix`, shows a test screen at http://pixel-frame.local:8064 with `--display browser`, or pushes to the Tidbyt as an app called `pixelframe` with `--display tidbyt`.
+- **`screen.py`** runs as root, so Claude can't stop it. It shows `current_scene.py` and leaves the last good scene up when one fails. It plays scenes on the LED panel with `--display matrix`, shows a test screen at http://patrick.local:8064 with `--display browser`, or pushes to the Tidbyt as an app called `pixelframe` with `--display tidbyt`. With no Wi-Fi it shows a QR code to set the Wi-Fi up.
 - **`scene_runner.py`** runs each scene in its own process with no secrets.
 - **`connections.py`** connects outside services (Strava, a calendar...) for Claude without Claude seeing a key: Claude describes the service, the panel shows a QR code (`connect_screen.py`), the phone page takes the app's keys and the sign-in, and Claude reads data through http://127.0.0.1:8066/<name>/..., which adds the token.
 - **`front_desk.py`**: Haiku runs quick spoken commands itself ("show the dragon", "shuffle", "save this", "write dinner's ready") through `quick_actions.py`, for about a hundredth of the cost, and hands everything else to Claude.
+- **`dashboard.py`**: one page for phones at http://patrick.local, its tabs changed without asking the Pi, with one small script of its own, `static/dashboard.js` (who it is for and how it looks: `docs/dashboard-ux.md`): write on screen, draw on it live with a finger or put a photo on it, show, shuffle, save and delete favorites with moving previews, and the history of what Patrick did and what Claude cost (`history.py`). A phone pairs once by typing a code the panel shows; the screen draws the code, so Claude never sees it. With no Wi-Fi the Pi opens its own hotspot, "Patrick-setup", and every page is the one to pick a Wi-Fi and type its password (`wifi.py`).
 - **Favorites**: "save this" copies the scene into `~/favorites/`, "show X again" puts it back, "shuffle" runs `shuffle.py`, which plays a random favorite every 30 minutes without Claude. `favorites/` here seeds the Pi.
 - **`scripts/compare_models.py`**: draws subjects with several models and efforts into one grid with costs.
 - **`fonts/`**: bitmap fonts for crisp text, from rpi-rgb-led-matrix. tom-thumb is MIT licensed, the others are public domain.
@@ -24,14 +25,15 @@ Once, on the Mac:
 ## Set up a new Pi
 
 1. **Flash** with Raspberry Pi Imager: Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit). In its settings:
-   hostname `pixel-frame`, username the same as on the Mac, Wi-Fi (2.4 GHz, WPA2), SSH with
+   hostname `patrick`, username the same as on the Mac, Wi-Fi (2.4 GHz, WPA2), SSH with
    public-key authentication only, key from `pbcopy < ~/.ssh/id_ed25519.pub`.
-2. **Boot** it on the PWR port and wait 2–3 minutes. `ssh pixel-frame.local` should work: the
-   key is in the Bitwarden SSH agent, set for `pixel-frame.local` in `~/.ssh/config`.
+2. **Boot** it on the PWR port and wait 2–3 minutes. `ssh patrick.local` should work: the
+   key is in the Bitwarden SSH agent, set for `patrick.local` in `~/.ssh/config`.
 3. **Install** everything: `./scripts/setup-host.sh`. The first time, it asks for the Pi
    password once, to give your user (not Claude's) password-free sudo. It drives the LED
-   panel; add `pixel-frame.local browser` for the test screen instead, or
-   `pixel-frame.local tidbyt` for the Tidbyt. It also installs the Patrick-setup Wi-Fi
+   panel; add `patrick.local browser` for the test screen instead, or
+   `patrick.local tidbyt` for the Tidbyt. A Pi that still has another name is renamed to
+   `patrick`: give its old name that one time. It also installs the Patrick-setup Wi-Fi
    fallback, turns the mic's recording volume to the maximum and, for the panel, turns off
    the Pi's built-in sound: restart the Pi once afterwards.
 4. **Solder** an insulated wire between the GPIO4 and GPIO18 holes on the Bonnet (LED panel
@@ -39,8 +41,9 @@ Once, on the Mac:
    on it: without the wire the panel doesn't show properly.
 5. **Plug in** the USB mic on the port marked USB, through the micro-USB adapter.
 
-Later updates are step 3 again. On a new Wi-Fi: join "Patrick-setup" from a phone, open
-http://10.41.0.1 if no page opens, and pick the network.
+Later updates are step 3 again. On a new Wi-Fi, the panel shows a QR code: scan it to join
+"Patrick-setup", and the page to pick the network opens by itself (http://10.41.0.1 if it
+doesn't). That network's password is made on the Pi at setup and is only inside the QR code. Once Patrick has joined it, the dashboard is back at http://patrick.local.
 
 ## Use
 
@@ -51,3 +54,5 @@ http://10.41.0.1 if no page opens, and pick the network.
 ```
 
 After editing `system_prompt.md`, run `setup_agent.py` again and use `--new`.
+
+On a phone, open http://patrick.local, tap "Show code on Patrick" and type the code on the panel.

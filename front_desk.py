@@ -2,16 +2,16 @@
 
 "Show the dragon", "shuffle", "save this" or "write dinner's ready" cost about a hundredth of a
 Claude request and take about a second. Drawings, questions and anything unclear go to Claude (ask.send_request).
-Claude hears about the quick commands done without it, at the start of its next request.
+Everything lands in the history (history.py). Claude hears about the quick commands done
+without it, by voice or from the phone, at the start of its next request.
 """
 import json
-import os
-import subprocess
 
+import history
 from ask import send_request
+from quick_actions import run_as_claude
 
 MODEL = "claude-haiku-5-5"
-QUICK_ACTIONS = ["sudo", "-n", "-u", "claude", "/opt/pixel-frame/.venv/bin/python", "/opt/pixel-frame/quick_actions.py"]
 SYSTEM_PROMPT = """You are the front desk of Patrick, a 64x32 LED pixel frame on a wall at home. \
 Requests are spoken and transcribed, so expect the odd misheard word. Pick exactly one tool. \
 Use a quick tool only when the request is plainly that command. Everything else goes to \
@@ -19,27 +19,31 @@ hand_to_claude: drawing anything, changing what is on screen, questions, live in
 and anything unclear."""
 
 
-def handle_request(anthropic_client, text, session_path, quick_actions_log_path):
+def handle_request(anthropic_client, text, session_path, history_path):
     """Runs a quick command, or sends the request to Claude when it needs one."""
     try:
-        screen = run_quick_action("list")
+        screen = run_as_claude("list")
         tool, tool_input = choose_tool(anthropic_client, text, screen)
         if tool != "hand_to_claude":
             arguments = {"show_favorite": ["show", tool_input.get("name", "")], "start_shuffle": ["shuffle"],
                          "save_scene_on_screen": ["save"] + ([tool_input["name"]] if tool_input.get("name") else []),
                          "show_text": ["text", tool_input.get("text", "")]}[tool]
-            result = run_quick_action(*arguments)
+            result = run_as_claude(*arguments)
             if "error" not in result:
                 print(f"front desk: {tool} {json.dumps(result)}", flush=True)
-                with open(quick_actions_log_path, "a") as log:
-                    log.write(f"\"{text}\" -> {tool} {json.dumps(result)}\n")
+                history.record(history_path, source="voice", by="front desk", said=text, action=tool, result=result)
                 return
             print(f"front desk: {tool} failed ({result['error']}), asking Claude", flush=True)
     except Exception as error:
         print(f"front desk failed ({error}), asking Claude", flush=True)
-    send_request(anthropic_client, with_quick_actions_since_last_request(text, quick_actions_log_path), session_path)
-    if os.path.exists(quick_actions_log_path):
-        os.remove(quick_actions_log_path)
+    done = history.describe_done_without_claude(history_path)
+    request = f"(Done without you since your last request:\n{done})\n\n{text}" if done else text
+    try:
+        outcome = send_request(anthropic_client, request, session_path)
+    except Exception as error:
+        history.record(history_path, source="voice", by="claude", said=text, error=str(error))
+        raise
+    history.record(history_path, source="voice", by="claude", said=text, **outcome)
 
 
 def choose_tool(anthropic_client, text, screen):
@@ -76,16 +80,3 @@ def describe_scene_on_screen(on_screen):
     if on_screen is None:
         return "a scene with no name"
     return f"{on_screen['name']} ({'a favorite' if on_screen['saved'] else 'not saved'})"
-
-
-def run_quick_action(*arguments):
-    output = subprocess.run(QUICK_ACTIONS + list(arguments), capture_output=True, text=True, timeout=20, check=True).stdout
-    return json.loads(output)
-
-
-def with_quick_actions_since_last_request(text, quick_actions_log_path):
-    """Tells Claude what the front desk changed since its last request."""
-    if not os.path.exists(quick_actions_log_path):
-        return text
-    done = open(quick_actions_log_path).read().strip()
-    return f"(Done without you since your last request:\n{done})\n\n{text}" if done else text
