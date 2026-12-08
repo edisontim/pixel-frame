@@ -4,7 +4,11 @@ __pycache__/
 current_scene.py
 session.json
 trials/
-models/
+# Only the trained wake word model is kept: other models are downloads.
+models/*
+!models/hey_patrick.onnx
+!models/NOTICE
+!models/LICENSE
 voice-state
 voice-state.tmp
 build/

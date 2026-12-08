@@ -4,7 +4,7 @@ Runs on the Pi as the user `listener`, or on the Mac to test with its microphone
 Needs OPENAI_API_KEY (speech to text) and ANTHROPIC_API_KEY (sending the request),
 from the environment or .env.
 
-Usage: python listen.py [--state-file voice-state] [--session-file session.json] [--history-file history.jsonl] [--threshold 0.25]
+Usage: python listen.py [--state-file voice-state] [--session-file session.json] [--history-file history.jsonl] [--threshold 0.6]
 The state file holds idle, listening or thinking; the screen shows a dot from it.
 """
 import argparse
@@ -23,7 +23,7 @@ import sounddevice
 
 import front_desk
 from screen import load_env_file
-from wake_word import SAMPLE_RATE, create_spotter, spot
+from wake_word import SAMPLE_RATE, THRESHOLD, create_spotter, spot
 
 PROJECT_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 # The two seconds before the wake word are kept, for a request said in the same breath.
@@ -39,13 +39,8 @@ WAKE_WORD_REPEATS = 3
 NO_SPEECH_TIMEOUT_SECONDS = 3
 # Only a safety net, for when a TV keeps it from ever hearing silence.
 MAX_RECORDING_SECONDS = 30
-# The wake word model hears quiet voices badly: boosted 4x it caught 8 of 9 tries
-# instead of 7, with no look-alike triggering. The mic's amplifier is at its maximum
-# (+24 dB, 2x more than the recordings), so 2x here adds up to that 4x. Only the
-# wake word model's input is boosted, not the recording.
-WAKE_WORD_GAIN = 2
-# The wake word model is busy for over 200 ms at a time on the Pi. The microphone keeps this much
-# sound waiting meanwhile: with the default (21 ms) a fifth of the sound was lost.
+# A step of the wake word model takes about 30 ms on the Pi, now and then over 200 ms. The microphone
+# keeps this much sound waiting meanwhile: with the default (21 ms) sound gets lost.
 MICROPHONE_BUFFER_SECONDS = 0.5
 # Short, loud talking that did not wake it is kept as sound, to tune the wake word on real
 # misses: the newest 20, in memory next to the state file, readable by this service only.
@@ -61,12 +56,11 @@ def main():
     parser.add_argument("--state-file", default=os.path.join(PROJECT_DIRECTORY, "voice-state"))
     parser.add_argument("--session-file", default=os.path.join(PROJECT_DIRECTORY, "session.json"))
     parser.add_argument("--history-file", default=os.path.join(PROJECT_DIRECTORY, "history.jsonl"), help="what was said and done, for the dashboard")
-    parser.add_argument("--threshold", type=float, default=0.25)
+    parser.add_argument("--threshold", type=float, default=THRESHOLD)
     arguments = parser.parse_args()
     load_env_file(os.path.join(PROJECT_DIRECTORY, ".env"))
     anthropic_client, openai_client = anthropic.Anthropic(), openai.OpenAI()
-    spotter = create_spotter(arguments.threshold)
-    stream = spotter.create_stream()
+    spotter = create_spotter()
     recent = collections.deque(maxlen=ROOM_BLOCKS)
     audio = queue.Queue()
     set_state(arguments.state_file, "idle")
@@ -86,7 +80,7 @@ def main():
         while True:
             block = audio.get()
             recent.append(block)
-            if not spot(spotter, stream, np.clip(block * WAKE_WORD_GAIN, -1, 1)):
+            if not spot(spotter, block, arguments.threshold):
                 level = loudness(block)
                 if level > max(float(np.percentile([loudness(earlier) for earlier in recent], 10)) * 3, 0.005):
                     talk_blocks, talk_loudest, quiet_blocks = talk_blocks + 1, max(talk_loudest, level), 0
@@ -111,7 +105,7 @@ def main():
             while not audio.empty():
                 audio.get_nowait()
             recent.clear()
-            stream = spotter.create_stream()
+            spotter.reset()
 
 
 def handle_request(audio, recent, state_file, session_file, history_file, anthropic_client, openai_client):
