@@ -109,6 +109,9 @@ mkdir -p /opt/pixel-frame
 cp -r /tmp/pixel-frame-upload/. /opt/pixel-frame/
 [ -x /opt/pixel-frame/.venv/bin/python ] || python3 -m venv /opt/pixel-frame/.venv
 /opt/pixel-frame/.venv/bin/pip install -q -r /opt/pixel-frame/requirements.txt
+# The keyword spotter used before the trained wake word model: off machines set up earlier.
+rm -rf /opt/pixel-frame/models/sherpa-onnx-kws-* /opt/pixel-frame/wake_words
+/opt/pixel-frame/.venv/bin/pip uninstall -q -y sherpa-onnx sherpa-onnx-core 2>/dev/null
 printf '#!/bin/sh\nexec /opt/pixel-frame/.venv/bin/python /opt/pixel-frame/preview.py "$@"\n' > /usr/local/bin/preview-scene
 chmod 755 /usr/local/bin/preview-scene
 
