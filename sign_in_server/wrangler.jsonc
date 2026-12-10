@@ -1,0 +1,5 @@
+{
+  "name": "patrick-sign-in",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-10"
+}

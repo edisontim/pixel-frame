@@ -1,0 +1,39 @@
+{
+  "sign_in_server": "https://patrick-sign-in.referredone.workers.dev",
+  "services": {
+    "github": {
+      "name": "GitHub", "sign_in": "device_code", "client_id": "Iv23limzHlimfI5wtVRz",
+      "device_code_url": "https://github.com/login/device/code",
+      "token_url": "https://github.com/login/oauth/access_token",
+      "api_base": "https://api.github.com", "scopes": "", "paths_read_with_post": ["/graphql"]
+    },
+    "spotify": {
+      "name": "Spotify", "sign_in": "pkce", "client_id": "",
+      "authorize_url": "https://accounts.spotify.com/authorize",
+      "token_url": "https://accounts.spotify.com/api/token",
+      "api_base": "https://api.spotify.com/v1", "scopes": "user-read-currently-playing"
+    },
+    "todoist": {
+      "name": "Todoist", "sign_in": "pkce", "client_id": "{sign_in_server}/clients/todoist.json",
+      "authorize_url": "https://api.todoist.com/oauth/authorize",
+      "token_url": "https://api.todoist.com/oauth/access_token",
+      "api_base": "https://api.todoist.com/api/v1", "scopes": "data:read"
+    },
+    "strava": {
+      "name": "Strava", "sign_in": "server", "app_on_sign_in_server": false,
+      "api_base": "https://www.strava.com/api/v3", "scopes": "activity:read"
+    },
+    "google-calendar": {
+      "name": "Google Calendar", "sign_in": "server", "app_on_sign_in_server": false,
+      "api_base": "https://www.googleapis.com/calendar/v3", "scopes": "https://www.googleapis.com/auth/calendar.events.readonly"
+    },
+    "oura": {
+      "name": "Oura", "sign_in": "server", "app_on_sign_in_server": false,
+      "api_base": "https://api.ouraring.com/v2/usercollection", "scopes": "daily"
+    },
+    "withings": {
+      "name": "Withings", "sign_in": "server", "app_on_sign_in_server": false,
+      "api_base": "https://wbsapi.withings.net/v2", "scopes": "user.activity", "paths_read_with_post": ["/sleep", "/measure"]
+    }
+  }
+}

@@ -44,6 +44,7 @@ Saved scenes live in /home/claude/favorites. Never redraw a saved scene: copy it
 
 ## Connecting outside services
 To use someone's account on a service (Strava, a calendar...), connect it once. You never see its keys or tokens.
+Some services are built in: GET http://127.0.0.1:8066/built-in lists them with their api_base. For one of those, skip step 1 and use its listed name in step 2: the person only taps Sign in.
 1. Read the service's current API docs. Then describe it in /srv/pixel-frame-connections/<name>.json, name in lowercase letters, digits and dashes:
    ```json
    {"name": "Strava", "kind": "oauth2",
@@ -59,7 +60,7 @@ To use someone's account on a service (Strava, a calendar...), connect it once. 
    FRAME_MS, render_frame = qr_scene("strava")
    ```
    The person scans it, follows setup_help, pastes the keys and approves. It shows CONNECTED once done.
-3. Read data with GET http://127.0.0.1:8066/<name>/<path under api_base>: the key or token is added for you. http://127.0.0.1:8066/status lists the connections. Scenes read it the same way.
+3. Read data with GET http://127.0.0.1:8066/<name>/<path under api_base>: the key or token is added for you. http://127.0.0.1:8066/status lists the connections. Scenes read it the same way. Where a built-in service lists paths_read_with_post, POST your question to that path the same way (GitHub: a GraphQL query to /graphql). Questions only, never a change.
 
 ## Making it look good
 - It is a real LED screen: black is "off", colors glow, and every pixel counts. Draw pixel art by hand, pixel by pixel or with simple shapes. Never draw a big image and shrink it.

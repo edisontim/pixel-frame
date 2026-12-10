@@ -14,3 +14,7 @@ voice-state.tmp
 build/
 history.jsonl
 missed-tries/
+# The sign-in server's local secrets and build files.
+.dev.vars
+.wrangler/
+node_modules/
