@@ -51,7 +51,7 @@ ssh "$host" 'sudo -n true' 2>/dev/null || ssh -t "$host" \
 
 echo "uploading code to $host"
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf - agent.json scene_runner.py screen.py preview.py shuffle.py sliding_text.py worker.py \
-    ask.py listen.py front_desk.py quick_actions.py connections.py connect_screen.py wake_word.py dashboard.py wifi.py history.py "$model" requirements.txt fonts static examples favorites $upload_extras \
+    ask.py listen.py front_desk.py quick_actions.py connections.py connect_screen.py wake_word.py speech_detector.py dashboard.py wifi.py history.py "$model" requirements.txt fonts static examples favorites $upload_extras \
   | ssh "$host" 'rm -rf /tmp/pixel-frame-upload && mkdir -p /tmp/pixel-frame-upload && tar -xzf - -C /tmp/pixel-frame-upload'
 
 echo "uploading keys"

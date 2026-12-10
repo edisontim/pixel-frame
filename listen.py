@@ -23,6 +23,7 @@ import sounddevice
 
 import front_desk
 from screen import load_env_file
+from speech_detector import SpeechDetector
 from wake_word import SAMPLE_RATE, THRESHOLD, create_spotter, spot
 
 PROJECT_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,7 @@ PRE_ROLL_BLOCKS = 20
 # The quietest moments of the three seconds before the wake word tell how loud the room is.
 ROOM_BLOCKS = 30
 SILENCE_TO_STOP_SECONDS = 1.5
-# A breath or a click is not a request: it takes 0.3 s of sound above the room.
+# A breath or a click is not a request: it takes 0.3 s of speech.
 SPEECH_MIN_BLOCKS = 3
 # Saying "Hey Patrick" again while it listens keeps it listening, this many times.
 WAKE_WORD_REPEATS = 3
@@ -61,6 +62,7 @@ def main():
     load_env_file(os.path.join(PROJECT_DIRECTORY, ".env"))
     anthropic_client, openai_client = anthropic.Anthropic(), openai.OpenAI()
     spotter = create_spotter()
+    speech_detector = SpeechDetector()
     recent = collections.deque(maxlen=ROOM_BLOCKS)
     audio = queue.Queue()
     set_state(arguments.state_file, "idle")
@@ -96,7 +98,7 @@ def main():
             talk_blocks, talk_loudest, quiet_blocks = 0, 0.0, 0
             print(f"{time.strftime('%H:%M:%S')} heard \"Hey Patrick\"", flush=True)
             try:
-                handle_request(audio, list(recent), arguments.state_file, arguments.session_file, arguments.history_file, anthropic_client, openai_client)
+                handle_request(audio, list(recent), speech_detector, arguments.state_file, arguments.session_file, arguments.history_file, anthropic_client, openai_client)
             except Exception as error:
                 print(f"request failed: {error}", flush=True)
             finally:
@@ -108,11 +110,12 @@ def main():
             spotter.reset()
 
 
-def handle_request(audio, recent, state_file, session_file, history_file, anthropic_client, openai_client):
+def handle_request(audio, recent, speech_detector, state_file, session_file, history_file, anthropic_client, openai_client):
     set_state(state_file, "listening")
+    speech_detector.reset()
     for attempt in range(WAKE_WORD_REPEATS):
         # The first recording keeps the seconds before the wake word, for a request said in one breath.
-        samples = record_request(audio, recent, with_pre_roll=attempt == 0)
+        samples = record_request(audio, recent, speech_detector, with_pre_roll=attempt == 0)
         if samples is None:
             print("nothing said after the wake word", flush=True)
             return
@@ -132,21 +135,16 @@ def handle_request(audio, recent, state_file, session_file, history_file, anthro
     front_desk.handle_request(anthropic_client, text, session_file, history_file)
 
 
-def record_request(audio, recent, with_pre_roll):
-    """Records until 1.5 s of silence after speech. None when nobody spoke within 3 s."""
-    # The wake word itself is in those seconds too, so the quietest tenth is the room.
-    room_loudness = float(np.percentile([loudness(block) for block in recent], 10)) if recent else 0.002
-    speech_loudness = max(room_loudness * 3, 0.005)
+def record_request(audio, recent, speech_detector, with_pre_roll):
+    """Records until 1.5 s without speech after speech. None when nobody spoke within 3 s."""
     blocks = recent[-PRE_ROLL_BLOCKS:] if with_pre_roll else []
     started = last_speech = time.monotonic()
-    speech_blocks, loudest = 0, 0.0
+    speech_blocks = 0
     while True:
         block = audio.get()
         blocks.append(block)
         now = time.monotonic()
-        level = loudness(block)
-        loudest = max(loudest, level)
-        if level > speech_loudness:
+        if speech_detector.hears_speech(block):
             speech_blocks, last_speech = speech_blocks + 1, now
         heard_speech = speech_blocks >= SPEECH_MIN_BLOCKS
         if heard_speech and now - last_speech > SILENCE_TO_STOP_SECONDS:
@@ -155,7 +153,7 @@ def record_request(audio, recent, with_pre_roll):
             return None
         if now - started > MAX_RECORDING_SECONDS:
             break
-    print(f"recorded {len(blocks) / 10:.1f}s (room {room_loudness:.4f}, speech above {speech_loudness:.4f}, loudest {loudest:.4f})", flush=True)
+    print(f"recorded {len(blocks) / 10:.1f}s, speech in {speech_blocks / 10:.1f}s of it", flush=True)
     return np.concatenate(blocks)
 
 

@@ -3,5 +3,6 @@ pillow==13.0.0
 numpy
 openai
 livekit-wakeword
+pysilero-vad
 sounddevice
 segno
